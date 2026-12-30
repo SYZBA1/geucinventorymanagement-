@@ -35,16 +35,29 @@ interface RoleRow {
   code: string;
 }
 
-const jwtSecret = process.env.JWT_SECRET;
-if (!jwtSecret) {
-  throw new Error('JWT_SECRET is required');
-}
+const jwtSecret = process.env.JWT_SECRET || '';
 
 const app = express();
 app.use(helmet());
 app.use(cors({ origin: process.env.CORS_ORIGIN || 'http://localhost:5173' }));
 app.use(express.json());
 app.use(morgan('dev'));
+
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  if (req.path === '/health') {
+    next();
+    return;
+  }
+  if (!process.env.DATABASE_URL) {
+    res.status(503).json({ error: 'Server database is not configured (DATABASE_URL missing).' });
+    return;
+  }
+  if (!jwtSecret) {
+    res.status(503).json({ error: 'Server authentication is not configured (JWT_SECRET missing).' });
+    return;
+  }
+  next();
+});
 
 async function authenticate(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authorization = req.headers.authorization;
@@ -143,6 +156,10 @@ function isDbError(error: unknown): error is DbError {
 }
 
 app.get('/api/health', async (_req: Request, res: Response) => {
+  if (!process.env.DATABASE_URL) {
+    res.status(503).json({ status: 'error', error: 'DATABASE_URL is not configured' });
+    return;
+  }
   await pool.query('SELECT 1');
   res.json({ status: 'ok', database: 'connected' });
 });
