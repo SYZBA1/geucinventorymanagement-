@@ -994,4 +994,9 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 const port = Number(process.env.PORT || 4000);
-app.listen(port, () => console.log(`GEUC Inventory API listening on ${port}`));
+if (!process.env.VERCEL) {
+  app.listen(port, () => console.log(`GEUC Inventory API listening on ${port}`));
+}
+
+export { app };
+export default app;
