@@ -8,9 +8,10 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
+import { OAuth2Client } from 'google-auth-library';
 const require = createRequire(import.meta.url);
 const XLSX = require('xlsx') as typeof import('xlsx');
-import { inventorySchema, loginSchema } from '@geuc/shared';
+import { googleAuthSchema, inventorySchema, loginSchema, registerSchema } from '@geuc/shared';
 import { pool } from './db.js';
 
 interface AuthenticatedRequest extends Request {
@@ -146,6 +147,38 @@ app.get('/api/health', async (_req: Request, res: Response) => {
   res.json({ status: 'ok', database: 'connected' });
 });
 
+const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || '';
+const googleOAuthClient = googleClientId ? new OAuth2Client(googleClientId) : null;
+
+async function ensureDefaultUserRole(userId: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO roles (code, name) VALUES ('USER', 'User') ON CONFLICT (code) DO NOTHING`,
+  );
+  await pool.query(
+    `INSERT INTO user_roles (user_id, role_id)
+     SELECT $1, r.id FROM roles r WHERE r.code = 'USER'
+     ON CONFLICT (user_id, role_id) DO NOTHING`,
+    [userId],
+  );
+}
+
+async function issueAuthResponse(user: Pick<UserRow, 'id' | 'email' | 'name'>) {
+  const roleResult = await pool.query<RoleRow>(
+    `SELECT r.code
+     FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+     WHERE ur.user_id = $1`,
+    [user.id],
+  );
+  const roles = roleResult.rows.map((role) => role.code);
+
+  const token = jwt.sign(
+    { sub: user.id, email: user.email, name: user.name, roles },
+    jwtSecret as string,
+    { expiresIn: '8h' },
+  );
+  return { token, user: { id: user.id, email: user.email, name: user.name, roles } };
+}
+
 app.post('/api/auth/login', async (req: Request, res: Response) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -153,9 +186,10 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     return;
   }
 
+  const email = parsed.data.email.trim().toLowerCase();
   const { rows } = await pool.query<UserRow>(
-    'SELECT id, email, name, password_hash, status FROM users WHERE email = $1',
-    [parsed.data.email],
+    'SELECT id, email, name, password_hash, status FROM users WHERE LOWER(email) = LOWER($1)',
+    [email],
   );
   const user = rows[0];
   if (
@@ -168,20 +202,99 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     return;
   }
 
-  const roleResult = await pool.query<RoleRow>(
-    `SELECT r.code
-     FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-     WHERE ur.user_id = $1`,
-    [user.id],
-  );
-  const roles = roleResult.rows.map((role) => role.code);
+  res.json(await issueAuthResponse(user));
+});
 
-  const token = jwt.sign(
-    { sub: user.id, email: user.email, name: user.name, roles },
-    jwtSecret,
-    { expiresIn: '8h' },
+app.post('/api/auth/register', async (req: Request, res: Response) => {
+  const parsed = registerSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0]?.message ?? 'Invalid registration details';
+    res.status(400).json({ error: firstIssue });
+    return;
+  }
+
+  const email = parsed.data.email.trim().toLowerCase();
+  const name = parsed.data.name.trim();
+  const existing = await pool.query<{ id: string }>(
+    'SELECT id FROM users WHERE LOWER(email) = LOWER($1)',
+    [email],
   );
-  res.json({ token, user: { id: user.id, email: user.email, name: user.name, roles } });
+  if (existing.rowCount) {
+    res.status(409).json({ error: 'An account with this email already exists' });
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(parsed.data.password, 10);
+  const created = await pool.query<UserRow>(
+    `INSERT INTO users (email, name, password_hash, status)
+     VALUES ($1, $2, $3, 'ACTIVE')
+     RETURNING id, email, name, password_hash, status`,
+    [email, name, passwordHash],
+  );
+  const user = created.rows[0];
+  if (!user) {
+    res.status(500).json({ error: 'Unable to create account' });
+    return;
+  }
+  await ensureDefaultUserRole(user.id);
+  res.status(201).json(await issueAuthResponse(user));
+});
+
+app.post('/api/auth/google', async (req: Request, res: Response) => {
+  if (!googleOAuthClient || !googleClientId) {
+    res.status(503).json({ error: 'Google Sign-In is not configured on the server' });
+    return;
+  }
+
+  const parsed = googleAuthSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Google ID token is required' });
+    return;
+  }
+
+  try {
+    const ticket = await googleOAuthClient.verifyIdToken({
+      idToken: parsed.data.idToken,
+      audience: googleClientId,
+    });
+    const payload = ticket.getPayload();
+    if (!payload?.email || !payload.email_verified) {
+      res.status(401).json({ error: 'Google account email is not verified' });
+      return;
+    }
+
+    const email = payload.email.trim().toLowerCase();
+    const displayName = (payload.name?.trim() || email.split('@')[0] || 'GEUC User');
+    const existing = await pool.query<UserRow>(
+      'SELECT id, email, name, password_hash, status FROM users WHERE LOWER(email) = LOWER($1)',
+      [email],
+    );
+
+    let user = existing.rows[0];
+    if (user) {
+      if (user.status !== 'ACTIVE') {
+        res.status(403).json({ error: 'Account is inactive' });
+        return;
+      }
+    } else {
+      const created = await pool.query<UserRow>(
+        `INSERT INTO users (email, name, password_hash, status)
+         VALUES ($1, $2, NULL, 'ACTIVE')
+         RETURNING id, email, name, password_hash, status`,
+        [email, displayName],
+      );
+      user = created.rows[0];
+      if (!user) {
+        res.status(500).json({ error: 'Unable to create account' });
+        return;
+      }
+      await ensureDefaultUserRole(user.id);
+    }
+
+    res.json(await issueAuthResponse(user));
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired Google credential' });
+  }
 });
 
 app.get('/api/auth/me', authenticate, (req: Request, res: Response) => {

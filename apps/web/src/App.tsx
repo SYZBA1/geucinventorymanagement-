@@ -1,13 +1,44 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Navigate, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import type { ApiError, InventoryItem, LoginResponse } from '@geuc/shared';
 import './App.css';
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() || '';
+
+interface GoogleCredentialResponse {
+  credential?: string;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (options: {
+            client_id: string;
+            callback: (response: GoogleCredentialResponse) => void;
+          }) => void;
+          renderButton: (
+            parent: HTMLElement,
+            options: { theme?: string; size?: string; width?: number; text?: string },
+          ) => void;
+        };
+      };
+    };
+  }
+}
 
 interface LoginForm {
   email: string;
   password: string;
+}
+
+interface RegisterForm {
+  name: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
 }
 
 function isApiError(value: unknown): value is ApiError {
@@ -23,15 +54,131 @@ function authHeaders(token: string): HeadersInit {
 }
 
 function LoginPage({ onLogin }: { onLogin: (token: string) => void }) {
+  const [mode, setMode] = useState<'login' | 'register'>('login');
   const [login, setLogin] = useState<LoginForm>({ email: '', password: '' });
+  const [register, setRegister] = useState<RegisterForm>({
+    name: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+  });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [googleReady, setGoogleReady] = useState(false);
+  const googleButtonRef = useRef<HTMLDivElement | null>(null);
   const navigate = useNavigate();
+
+  function handleAuthSuccess(body: unknown): void {
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      !('token' in body) ||
+      typeof body.token !== 'string'
+    ) {
+      throw new Error('The server returned an invalid login response');
+    }
+    const result = body as LoginResponse;
+    onLogin(result.token);
+    navigate('/', { replace: true });
+  }
+
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID) return;
+    let cancelled = false;
+    let attempts = 0;
+
+    const tryInitGoogle = () => {
+      if (cancelled) return;
+      const gsi = window.google?.accounts?.id;
+      const container = googleButtonRef.current;
+      if (!gsi || !container) {
+        if (attempts < 25) {
+          attempts += 1;
+          window.setTimeout(tryInitGoogle, 200);
+        }
+        return;
+      }
+
+      gsi.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: (response: GoogleCredentialResponse) => {
+          if (!response.credential) {
+            setError('Google did not return a credential');
+            return;
+          }
+          setError('');
+          setSubmitting(true);
+          void fetch(`${API}/api/auth/google`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken: response.credential }),
+          })
+            .then(async (res) => {
+              const body: unknown = await res.json();
+              if (!res.ok) {
+                throw new Error(isApiError(body) ? body.error : 'Unable to sign in with Google');
+              }
+              handleAuthSuccess(body);
+            })
+            .catch((failure: unknown) => {
+              setError(failure instanceof Error ? failure.message : 'Unable to sign in with Google');
+            })
+            .finally(() => {
+              if (!cancelled) setSubmitting(false);
+            });
+        },
+      });
+
+      container.innerHTML = '';
+      gsi.renderButton(container, {
+        theme: 'outline',
+        size: 'large',
+        width: 340,
+        text: mode === 'register' ? 'signup_with' : 'continue_with',
+      });
+      setGoogleReady(true);
+    };
+
+    tryInitGoogle();
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     setError('');
+
+    if (mode === 'register') {
+      if (register.password !== register.confirmPassword) {
+        setError('Passwords do not match');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const response = await fetch(`${API}/api/auth/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: register.name,
+            email: register.email,
+            password: register.password,
+          }),
+        });
+        const body: unknown = await response.json();
+        if (!response.ok) {
+          throw new Error(isApiError(body) ? body.error : 'Unable to create account');
+        }
+        handleAuthSuccess(body);
+      } catch (registerFailure: unknown) {
+        setError(registerFailure instanceof Error ? registerFailure.message : 'Unable to create account');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     setSubmitting(true);
     try {
       const response = await fetch(`${API}/api/auth/login`, {
@@ -43,17 +190,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string) => void }) {
       if (!response.ok) {
         throw new Error(isApiError(body) ? body.error : 'Unable to sign in');
       }
-      if (
-        typeof body !== 'object' ||
-        body === null ||
-        !('token' in body) ||
-        typeof body.token !== 'string'
-      ) {
-        throw new Error('The server returned an invalid login response');
-      }
-      const result = body as LoginResponse;
-      onLogin(result.token);
-      navigate('/', { replace: true });
+      handleAuthSuccess(body);
     } catch (loginFailure: unknown) {
       setError(loginFailure instanceof Error ? loginFailure.message : 'Unable to sign in');
     } finally {
@@ -72,21 +209,127 @@ function LoginPage({ onLogin }: { onLogin: (token: string) => void }) {
           </div>
         </div>
         <div className="login-form-panel">
-          <h1 id="login-title">Welcome back</h1>
-          <p>Sign in to your inventory account</p>
+          <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'login'}
+              className={mode === 'login' ? 'auth-tab active' : 'auth-tab'}
+              onClick={() => {
+                setMode('login');
+                setError('');
+              }}
+            >
+              Login
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'register'}
+              className={mode === 'register' ? 'auth-tab active' : 'auth-tab'}
+              onClick={() => {
+                setMode('register');
+                setError('');
+              }}
+            >
+              Create account
+            </button>
+          </div>
+          <h1 id="login-title">{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
+          <p>{mode === 'login' ? 'Sign in to your inventory account' : 'Register to access the GEUC inventory system'}</p>
           <form onSubmit={(event) => void submit(event)} noValidate>
-            <label>Email*
-              <input type="email" autoComplete="username" value={login.email} onChange={(event) => setLogin({ ...login, email: event.target.value })} required />
-            </label>
-            <label>Password*
-              <span className="password-field">
-                <input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={login.password} onChange={(event) => setLogin({ ...login, password: event.target.value })} required />
-                <button type="button" className="password-toggle" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? 'Hide' : 'Show'}</button>
-              </span>
-            </label>
+            {mode === 'register' ? (
+              <>
+                <label>Full Name*
+                  <input
+                    type="text"
+                    autoComplete="name"
+                    value={register.name}
+                    onChange={(event) => setRegister({ ...register, name: event.target.value })}
+                    required
+                  />
+                </label>
+                <label>Email*
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={register.email}
+                    onChange={(event) => setRegister({ ...register, email: event.target.value })}
+                    required
+                  />
+                </label>
+                <label>Password*
+                  <span className="password-field">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={register.password}
+                      onChange={(event) => setRegister({ ...register, password: event.target.value })}
+                      required
+                    />
+                    <button type="button" className="password-toggle" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? 'Hide' : 'Show'}</button>
+                  </span>
+                </label>
+                <label>Confirm Password*
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={register.confirmPassword}
+                    onChange={(event) => setRegister({ ...register, confirmPassword: event.target.value })}
+                    required
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <label>Email*
+                  <input type="email" autoComplete="username" value={login.email} onChange={(event) => setLogin({ ...login, email: event.target.value })} required />
+                </label>
+                <label>Password*
+                  <span className="password-field">
+                    <input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={login.password} onChange={(event) => setLogin({ ...login, password: event.target.value })} required />
+                    <button type="button" className="password-toggle" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? 'Hide' : 'Show'}</button>
+                  </span>
+                </label>
+              </>
+            )}
             {error && <div className="alert error" role="alert">{error}</div>}
-            <button className="login-submit" type="submit" disabled={submitting}>{submitting ? 'Signing in…' : 'Login'}</button>
-            <button type="button" className="forgot-link" onClick={() => setError('Please contact the system administrator to reset your password.')}>↶ &nbsp; Forgot Password?</button>
+            <button className="login-submit" type="submit" disabled={submitting}>
+              {submitting
+                ? mode === 'register'
+                  ? 'Creating account…'
+                  : 'Signing in…'
+                : mode === 'register'
+                  ? 'Create Account'
+                  : 'Login'}
+            </button>
+            <div className="auth-divider"><span>or</span></div>
+            <div className="google-signin-slot">
+              <div ref={googleButtonRef} />
+              {(!GOOGLE_CLIENT_ID || !googleReady) && (
+                <button
+                  type="button"
+                  className="google-fallback-btn"
+                  disabled={submitting}
+                  onClick={() => {
+                    if (!GOOGLE_CLIENT_ID) {
+                      setError('Google Sign-In requires VITE_GOOGLE_CLIENT_ID and GOOGLE_CLIENT_ID to be configured.');
+                    }
+                  }}
+                >
+                  <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+                    <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z" />
+                    <path fill="#FF3D00" d="m6.306 14.691 6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z" />
+                    <path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238A11.91 11.91 0 0 1 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z" />
+                    <path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303a12.04 12.04 0 0 1-4.087 5.571l.003-.002 6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z" />
+                  </svg>
+                  <span>{mode === 'register' ? 'Sign up with Google' : 'Continue with Google'}</span>
+                </button>
+              )}
+            </div>
+            {mode === 'login' && (
+              <button type="button" className="forgot-link" onClick={() => setError('Please contact the system administrator to reset your password.')}>↶ &nbsp; Forgot Password?</button>
+            )}
           </form>
         </div>
       </section>
@@ -121,10 +364,14 @@ function Dashboard({ token }: { token: string }) {
       fetch(`${API}/api/inventory?page=1&pageSize=25&sort=created_at&direction=desc`, { headers: authHeaders(token) }),
     ])
       .then(async ([dashRes, deptRes, invRes]) => {
-        const dashBody: unknown = await dashRes.json();
-        if (!dashRes.ok) throw new Error(isApiError(dashBody) ? dashBody.error : 'Unable to load dashboard');
+        if (dashRes.ok) {
+          const dashBody: unknown = await dashRes.json();
+          if (active) setData(dashBody as DashboardData);
+        } else if (dashRes.status !== 403) {
+          const dashBody: unknown = await dashRes.json();
+          throw new Error(isApiError(dashBody) ? dashBody.error : 'Unable to load dashboard');
+        }
         if (!active) return;
-        setData(dashBody as DashboardData);
 
         if (deptRes.ok) {
           const deptBody: unknown = await deptRes.json();
