@@ -1,0 +1,46 @@
+# Proposed Entity Relationship Diagram
+
+```mermaid
+erDiagram
+  USER ||--o{ LOCAL_CREDENTIAL : has
+  USER ||--o{ EXTERNAL_IDENTITY : links
+  USER ||--o{ USER_ROLE : assigned
+  ROLE ||--o{ USER_ROLE : assigned_to
+  ROLE ||--o{ ROLE_PERMISSION : grants
+  PERMISSION ||--o{ ROLE_PERMISSION : included
+
+  DEPARTMENT ||--o{ LOCATION : contains
+  DEPARTMENT ||--o{ ORGANIZATIONAL_POSITION : has
+  ORGANIZATIONAL_POSITION ||--o{ POSITION_ASSIGNMENT : assigned
+  USER ||--o{ POSITION_ASSIGNMENT : holds
+
+  CATEGORY ||--o{ SUBCATEGORY : contains
+  CATEGORY ||--o{ INVENTORY_ITEM : classifies
+  SUBCATEGORY ||--o{ INVENTORY_ITEM : classifies
+  DEPARTMENT ||--o{ INVENTORY_ITEM : owns
+
+  INVENTORY_ITEM ||--o{ INVENTORY_CODE_HISTORY : has
+  INVENTORY_ITEM ||--o{ INDIVIDUAL_ASSET : tracked_as
+  INVENTORY_ITEM ||--o{ BULK_STOCK : tracked_as
+  INVENTORY_ITEM ||--o{ INVENTORY_ITEM_SOURCE_REF : sourced_from
+  INVENTORY_ITEM ||--o{ MINIMUM_STOCK_LEVEL : threshold
+
+  INVENTORY_REQUEST ||--o{ REQUEST_ITEM : contains
+  INVENTORY_REQUEST ||--o{ APPROVAL_STEP : has
+  USER ||--o{ INVENTORY_REQUEST : requests
+  USER ||--o{ APPROVAL_STEP : approves
+  INVENTORY_REQUEST ||--o{ STOCK_MOVEMENT : fulfilled_by
+
+  STOCK_MOVEMENT ||--o{ STOCK_MOVEMENT_ITEM : contains
+  INDIVIDUAL_ASSET o|--o{ STOCK_MOVEMENT_ITEM : moved
+  BULK_STOCK o|--o{ STOCK_MOVEMENT_ITEM : moved
+
+  INVENTORY_ITEM ||--o{ MAINTENANCE_RECORD : maintained
+  INDIVIDUAL_ASSET o|--o{ MAINTENANCE_RECORD : maintained
+  INVENTORY_ITEM ||--o{ CONDITION_HISTORY : has
+  INVENTORY_ITEM ||--o{ DISPOSAL_REQUEST : disposed_by
+  INDIVIDUAL_ASSET o|--o{ DISPOSAL_REQUEST : disposed
+
+  ACQUISITION ||--o{ ACQUISITION_ITEM : contains
+  INVENTORY_ITEM ||--o{ ACQUISITION_ITEM : acquired
+```

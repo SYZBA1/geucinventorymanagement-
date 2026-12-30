@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+:root {
+  --geuc-primary: #014948;
+  --geuc-primarylight: #026564;
+  --geuc-primarydark: #013534;
+  --geuc-secondary: #f7a400;
+  --geucsecondary-light: #ffb82e;
+  --geucsecondary-dark: #d98f00;
+  --geuc-success: #10b981;
+  --geuc-success-light: #34d399;
+  --geuc-success-dark: #059669;
+  --geuc-error: #ef4444;
+  --geuc-error-light: #f87171;
+  --geuc-error-dark: #dc2626;
+  --geuc-warning: #f59e0b;
+  --geuc-warning-light: #fbbf24;
+  --geuc-warning-dark: #d97706;
+  --geuc-info: #06b6d4;
+  --geuc-info-light: #22d3ee;
+  --geuc-info-dark: #0891b2;
+  --geuc-bg: #f8fafb;
+  --geuc-paper: #ffffff;
+  --geuc-textprimary: #0f172a;
+  --geuc-textsecondary: #475569;
+  --geucdivider: rgba(226,232,240,0.9);
+  --geuc-brand-gradient: linear-gradient(135deg,#014948 0%,#026564 55%,#f7a400 100%);
+  --geuc-banner-gradient: linear-gradient(135deg,#014948 0%,#025b5a 60%,#d98f00 100%);
+  --geuc-primary-gradient: linear-gradient(135deg,#014948 0%,#026564 100%);
+  --geuc-gold-gradient: linear-gradient(135deg,#f7a400 0%,#ffb82e 100%);
+  --geuc-hero-dark-gradient: linear-gradient(135deg,rgba(1,73,72,.95) 0%,rgba(2,101,100,.8) 60%,rgba(247,164,0,.3) 100%);
+  --geuc-hero-light-gradient: linear-gradient(135deg,rgba(1,73,72,.06) 0%,rgba(247,164,0,.08) 100%);
+  --geuc-primary-alpha-8: rgba(1,73,72,.08);
+  --geuc-primary-alpha-12: rgba(1,73,72,.12);
+  --geuc-primary-alpha-20: rgba(1,73,72,.20);
+  --geuc-secondary-alpha-8: rgba(247,164,0,.08);
+  --geuc-secondary-alpha-12: rgba(247,164,0,.12);
+  --geuc-secondary-alpha-20: rgba(247,164,0,.20);
+  --geuc-primary-light: var(--geuc-primarylight);
+  --geuc-primary-dark: var(--geuc-primarydark);
+  --geuc-text-primary: var(--geuc-textprimary);
+  --geuc-text-secondary: var(--geuc-textsecondary);
+  --geuc-divider: var(--geucdivider);
+  font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--geuc-text-primary);
+  background: var(--geuc-bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, input { font: inherit; }
