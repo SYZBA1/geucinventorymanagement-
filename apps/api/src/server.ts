@@ -1,7 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -9,8 +8,7 @@ import morgan from 'morgan';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
-const require = createRequire(import.meta.url);
-const XLSX = require('xlsx') as typeof import('xlsx');
+import * as XLSX from 'xlsx';
 import { googleAuthSchema, inventorySchema, loginSchema, registerSchema } from '@geuc/shared';
 import { pool } from './db.js';
 
